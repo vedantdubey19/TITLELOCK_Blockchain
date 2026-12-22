@@ -337,6 +337,9 @@ def run_migrations(database_url: str) -> None:
 
     logger.info("Ensuring database schema and migrations are applied...")
     with psycopg.connect(database_url, autocommit=True) as conn:
+        # Serialize concurrent worker startup, including the check-then-insert seed.
+        # Closing this connection releases the session lock even on failure.
+        conn.execute("SELECT pg_advisory_lock(hashtext('titlelock.bootstrap'))")
         for stmt in BASE_SCHEMA_TABLES:
             try:
                 conn.execute(stmt)
@@ -363,8 +366,13 @@ def run_migrations(database_url: str) -> None:
                 except Exception as exc:
                     logger.warning("Migration %s notice: %s", migration.name, exc)
 
+        # Compatibility DDL above tolerates existing schema differences. Require
+        # shared storage to be usable even if one of those statements failed.
+        conn.execute("""SELECT p.ulpin, s.token_hash, c.id, r.id
+                        FROM parcels p, auth_sessions s, login_challenges c, risk_assessments r
+                        LIMIT 0""")
         logger.info("Database schema applied.")
-    seed_properties(database_url)
+        seed_properties(database_url)
 
 
 def seed_properties(database_url: str) -> None:

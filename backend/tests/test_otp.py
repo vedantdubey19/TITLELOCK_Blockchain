@@ -106,3 +106,30 @@ def test_delivery_rejects_missing_configuration():
     with pytest.raises(HTTPException) as error:
         otp.Delivery(Settings(_env_file=None, secret_key='test'))
     assert error.value.status_code == 503
+
+
+@pytest.mark.parametrize("reply", [b'{"id":"accepted"}', b'{}', b'not json', b'{"id":null}'])
+def test_resend_request_and_acknowledgement(monkeypatch, reply):
+    import io
+    import json
+    from app.config import Settings
+
+    def provider(request, timeout):
+        assert request.full_url == "https://api.resend.com/emails"
+        assert request.get_header("Authorization") == "Bearer test-key"
+        body = json.loads(request.data)
+        assert body["to"] == ["citizen@example.com"]
+        assert body["from"] == "login@example.com"
+        assert "012345" in body["text"]
+        return io.BytesIO(reply)
+
+    monkeypatch.setattr(otp, "urlopen", provider)
+    delivery = otp.Delivery(Settings(_env_file=None, app_env="testing", secret_key="test-key",
+        twilio_account_sid="account", twilio_auth_token="token", twilio_verify_service_sid="service",
+        resend_api_key="test-key", otp_email_from="login@example.com"))
+    if reply == b'{"id":"accepted"}':
+        delivery.send_email("citizen@example.com", "012345")
+    else:
+        with pytest.raises(HTTPException) as error:
+            delivery.send_email("citizen@example.com", "012345")
+        assert error.value.status_code == 503

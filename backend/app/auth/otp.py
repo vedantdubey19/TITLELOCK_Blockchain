@@ -40,16 +40,19 @@ class Delivery:
         try:
             with urlopen(request, timeout=10) as response:
                 return json.loads(response.read())
-        except (URLError, TimeoutError):
+        except (URLError, TimeoutError, ValueError):
             # Provider responses may contain destinations or credentials; never echo them.
             raise HTTPException(503, 'OTP delivery failed. Please try signing in again.') from None
 
     def send_email(self, email, code):
-        self.send(URLRequest('https://api.resend.com/emails',
+        receipt = self.send(URLRequest('https://api.resend.com/emails',
             data=json.dumps({'from': self.settings.otp_email_from, 'to': [email],
                 'subject': 'Your TitleLock login code', 'text': f'Your login code is {code}. It expires in 5 minutes.'}).encode(),
             headers={'Authorization': 'Bearer ' + self.settings.resend_api_key.get_secret_value(),
                      'Content-Type': 'application/json', 'User-Agent': 'TitleLock/0.1'}))
+
+        if not isinstance(receipt, dict) or not isinstance(receipt.get("id"), str) or not receipt["id"].strip():
+            raise HTTPException(503, "Email OTP delivery was not acknowledged")
 
     def twilio_request(self, resource, data):
         sid = self.settings.twilio_account_sid
@@ -67,7 +70,7 @@ class Delivery:
             if resource == 'VerificationCheck' and error.code in (400, 404):
                 return {'status': 'failed'}
             raise HTTPException(503, 'Twilio Verify could not process the request. Check its Console logs.') from None
-        except (URLError, TimeoutError):
+        except (URLError, TimeoutError, ValueError):
             raise HTTPException(503, 'SMS verification is temporarily unavailable') from None
 
     def send_sms(self, phone):

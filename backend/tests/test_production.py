@@ -117,3 +117,13 @@ def test_existing_demo_password_and_session_cannot_access_production():
     assert response.status_code==401
     store.create_session(account['user_id'],token_hash('old-demo-token'),24)
     assert browser.get('/api/auth/me',headers={'authorization':'Bearer old-demo-token'}).status_code==401
+
+
+def test_production_stops_when_database_unreachable(monkeypatch):
+    def unavailable(url):
+        raise ConnectionError("database unavailable")
+
+    monkeypatch.setattr("app.main.run_migrations", unavailable)
+    with pytest.raises(RuntimeError, match="Production database initialization failed"):
+        with TestClient(create_app(production())):
+            pytest.fail("production started without storage")

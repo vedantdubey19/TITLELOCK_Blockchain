@@ -45,6 +45,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await asyncio.to_thread(run_migrations, settings.database_url)
                 app.state.migration_status = "ok"
             except Exception as e:
+                if settings.app_env == "production":
+                    raise RuntimeError("Production database initialization failed") from e
                 app.state.migration_status = f"failed: {type(e).__name__}: {e}"
                 logging.getLogger(__name__).exception("Database schema bootstrap / migration failed on startup")
 
